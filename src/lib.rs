@@ -155,6 +155,19 @@ pub trait EventSource {
     ) -> impl Future<
         Output = Result<Pin<Box<impl Stream<Item = Result<Event, EventError>>>>, EventSourceError>,
     > + Send;
+
+    /// Variant of [`EventSource::events`] that ignores the status code
+    /// and content-type header value of the [`Response`].
+    ///
+    /// Converts the [`Response`] into a stream of Server-Sent Events.
+    /// Returns it as a faillable [`Stream`] of [`Event`]s.
+    ///
+    /// # Errors
+    ///
+    /// The stream yields an [`EventError`] when error occure on event reading.
+    fn events_unchecked(
+        self,
+    ) -> impl Future<Output = Pin<Box<impl Stream<Item = Result<Event, EventError>>>>> + Send;
 }
 
 impl EventSource for Response {
@@ -170,6 +183,10 @@ impl EventSource for Response {
             return Err(EventSourceError::BadContentType(content_type.cloned()));
         }
 
+        Ok(self.events_unchecked().await)
+    }
+
+    async fn events_unchecked(self) -> Pin<Box<impl Stream<Item = Result<Event, EventError>>>> {
         let mut stream = StreamReader::new(
             self.bytes_stream()
                 .map(|result| result.map_err(std::io::Error::other)),
@@ -178,7 +195,7 @@ impl EventSource for Response {
         let mut line_buffer = String::new();
         let mut event_buffer = EventBuffer::new();
 
-        let stream = Box::pin(try_stream! {
+        Box::pin(try_stream! {
             loop {
                 line_buffer.clear();
                 let count = stream.read_line(&mut line_buffer).await.map_err(EventError::IoError)?;
@@ -219,9 +236,7 @@ impl EventSource for Response {
                     _ => {}
                 }
             }
-        });
-
-        Ok(stream)
+        })
     }
 }
 
